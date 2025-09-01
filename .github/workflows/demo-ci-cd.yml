@@ -1,5 +1,22 @@
+
+name: demo-ci-cd
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  packages: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
-  AWS_REGION: eu-west-3        # ← région de ton CLUSTER EKS (garde-la)
+  AWS_REGION: us-east-1
   CLUSTER_NAME: demo-eks
   K8S_NAMESPACE: demo
   ECR_REPO: ${{ secrets.ECR_REPO }}
@@ -8,50 +25,21 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
       - name: Configure AWS (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-region: ${{ env.AWS_REGION }}         # ← EKS
+          aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           role-session-name: gha-demo
 
-      # 🔎 Déduire la région du registre ECR à partir de l’URL
-      - name: Derive ECR region from repo URL
-        id: ecrmeta
-        shell: bash
-        run: |
-          set -e
-          REG_HOST="$(echo "${ECR_REPO}" | cut -d/ -f1)"
-          if [[ "$REG_HOST" == public.ecr.aws* ]]; then
-            echo "public=true" >> $GITHUB_OUTPUT
-            echo "region=us-east-1" >> $GITHUB_OUTPUT   # ecr-public est us-east-1
-            echo "host=$REG_HOST" >> $GITHUB_OUTPUT
-          else
-            REGION="$(echo "$REG_HOST" | sed -n 's#.*\.dkr\.ecr\.\([^.]*\)\.amazonaws\.com#\1#p')"
-            if [ -z "$REGION" ]; then
-              echo "Impossible de déduire la région depuis $REG_HOST" >&2
-              exit 1
-            fi
-            echo "public=false" >> $GITHUB_OUTPUT
-            echo "region=$REGION" >> $GITHUB_OUTPUT
-            echo "host=$REG_HOST" >> $GITHUB_OUTPUT
-          fi
-          echo "ECR host: $REG_HOST, region: $(cat $GITHUB_OUTPUT | sed -n 's/^region=//p')"
-
-      # 🔐 Login ECR (privé ou public)
       - name: Login to ECR
-        shell: bash
         run: |
-          if [ "${{ steps.ecrmeta.outputs.public }}" = "true" ]; then
-            aws ecr-public get-login-password --region "${{ steps.ecrmeta.outputs.region }}" \
-              | docker login --username AWS --password-stdin "${{ steps.ecrmeta.outputs.host }}"
-          else
-            aws ecr get-login-password --region "${{ steps.ecrmeta.outputs.region }}" \
-              | docker login --username AWS --password-stdin "${{ steps.ecrmeta.outputs.host }}"
-          fi
+          REG_HOST="$(echo "$ECR_REPO" | cut -d/ -f1)"
+          aws ecr get-login-password --region "$AWS_REGION"             | docker login --username AWS --password-stdin "$REG_HOST"
 
       - name: Build image
         run: docker build -f ./Dockerfile . -t "$ECR_REPO:${IMAGE_TAG}"
