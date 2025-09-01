@@ -1,0 +1,55 @@
+
+# --- Terraform: ignore folder (keep only README & example tfvars) ---
+terraform/**
+!terraform/
+!terraform/README.md
+!terraform/terraform.tfvars.example
+
+# Terraform generated/locals
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+.terraform.lock.hcl
+*.tfvars
+terraform.tfvars
+*.auto.tfvars
+
+# Secrets/keys
+*.pem
+*.key
+*.pfx
+*.crt
+*.cer
+*.p12
+.env
+.env.*
+.kubeconfig
+kubeconfig
+
+# SBOM / reports (uploaded by CI)
+sbom-*.spdx.json
+
+# Node/Python
+node_modules/
+**/node_modules/
+npm-debug.log*
+yarn-error.log*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS/IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

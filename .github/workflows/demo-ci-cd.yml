@@ -1,0 +1,68 @@
+
+name: demo-ci-cd
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  packages: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: eu-west-3
+  CLUSTER_NAME: demo-eks
+  K8S_NAMESPACE: demo
+  ECR_REPO: ${{ secrets.ECR_REPO }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: gha-demo
+
+      - name: Login to ECR
+        run: |
+          REG_HOST="$(echo "$ECR_REPO" | cut -d/ -f1)"
+          aws ecr get-login-password --region "$AWS_REGION"             | docker login --username AWS --password-stdin "$REG_HOST"
+
+      - name: Build image
+        run: docker build -f ./Dockerfile . -t "$ECR_REPO:${IMAGE_TAG}"
+
+      - name: Push image (commit + latest)
+        run: |
+          docker push "$ECR_REPO:${IMAGE_TAG}"
+          docker tag "$ECR_REPO:${IMAGE_TAG}" "$ECR_REPO:latest"
+          docker push "$ECR_REPO:latest"
+
+      - uses: azure/setup-kubectl@v4
+
+      - name: Wait EKS ready
+        run: aws eks wait cluster-active --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Kubeconfig
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Deploy demo app
+        run: |
+          sed -i "s#REPLACE_WITH_ECR_URL#$ECR_REPO#g" k8s/deployment.yaml
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n "$K8S_NAMESPACE" apply -f k8s/deployment.yaml
+          kubectl -n "$K8S_NAMESPACE" apply -f k8s/service.yaml
+          kubectl -n "$K8S_NAMESPACE" rollout status deploy/demo-web --timeout=180s
+          kubectl -n "$K8S_NAMESPACE" get svc demo-web -o wide
